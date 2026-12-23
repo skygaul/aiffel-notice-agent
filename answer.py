@@ -121,13 +121,14 @@ def answer(state):
         system += ("\n\n[공지끼리 다른 내용] 질문이 아래 항목에 관한 것이면 반드시 두 값을 모두 답에 쓰고 "
                    "needs_human을 true로 한다. 관계없는 질문이면 언급하지 않는다.\n"
                    + "\n".join(f"- {c}" for c in CONFLICTS[route]))
-    messages = [{"role": "system", "content": system}, {"role": "user", "content": state["question"]}]
-    tools = [SCHEDULE_TOOL] if route == "SCHEDULE" else []
+    tools =[SCHEDULE_TOOL] if route == "SCHEDULE" else []
     if tools:
         system += ("\n\n[일정 요약] 질문의 표현이 달라도(예: 메인퀘 8 → Main Quest 08, 실전플젝 → 에이전트 실전 프로젝트, "
                    "아펠톤 → AIFFELthon) 같은 일정으로 본다. 조회 결과가 없어도 이 요약에 있으면 요약의 날짜로 답하고, "
                    "'일정이 없다'는 요약에도 없을 때만 말한다. '언제부터', '기간'을 물으면 시작일과 끝일을 함께 답한다.\n"
                    + schedule_summary())
+    # 지침을 다 만든 뒤에 담아야 [일정 요약]까지 모델에게 간다
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": state["question"]}]
     calls = []
 
     for turn in range(4):
