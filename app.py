@@ -1,5 +1,6 @@
 """3기 공지 안내 에이전트 데모: streamlit run app.py"""
 import os
+import time
 from datetime import datetime, timedelta, timezone
 from html import escape
 
@@ -26,7 +27,7 @@ CSS = """
 .stApp, .stApp p, .stApp h1, .stApp h2, .stApp h3, .stApp input, .stApp button p {font-family:'Noto Sans KR',sans-serif}
 [data-testid="stHeader"] {background:transparent}
 [data-testid="stMainBlockContainer"] {max-width:760px; padding-top:3.2rem}
-[data-testid="stForm"] {border:0; padding:0}
+[data-testid="stForm"] {border:0; padding:0; scroll-margin-top:4rem}
 [data-testid="stTextInputRootElement"] {background:#fff; border:1px solid #dcd8d0; border-radius:8px}
 .brand {font-size:14px; font-weight:700; letter-spacing:.08em; padding-top:8px}
 .st-key-topbar {border-bottom:1px solid #e7e4de; padding-bottom:10px}
@@ -70,6 +71,23 @@ def html(text):
     st.markdown(text, unsafe_allow_html=True)
 
 
+def ask(slot, question, today, key):
+    """그래프를 실행하면서 고른 범주를 먼저 보여 준다. (마지막 상태, (분류 초, 전체 초))를 돌려준다."""
+    started = time.time()
+    classified = 0.0
+    state = None
+    with slot.status("질문을 분류하는 중...") as status, agent.use_key(key):
+        for mode, chunk in graph().stream({"question": question, "today": today},
+                                          stream_mode=["updates", "values"]):
+            if mode == "values":
+                state = chunk
+            elif "classify" in chunk:
+                classified = time.time() - started
+                route = LABELS[chunk["classify"]["route"]]
+                status.update(label=f"'{route}' 범주로 분류했습니다. 공지를 읽고 답을 쓰는 중...")
+    return state, (classified, time.time() - started)
+
+
 def show(s, number):
     """답 하나를 카드로 보여 준다. 사용자와 모델이 쓴 글은 HTML로 해석하지 않는다."""
     label, color = BADGES[s["action"]]
@@ -81,6 +99,9 @@ def show(s, number):
         why = escape(s.get("escalate_reason") or "") if s["action"] == "ESCALATE" else ""
         html(f'<span class="badge {color}">{label}</span><span class="why">{why}</span>')
         with st.expander("판단 근거"):
+            classify_seconds, total_seconds = s["seconds"]
+            st.write(f"**걸린 시간:** 전체 {total_seconds:.1f}초 (분류 {classify_seconds:.1f}초 · "
+                     f"답변 {total_seconds - classify_seconds:.1f}초)")
             st.write(f"**분류 근거:** {s['reason']}")
             for call in s.get("schedule_calls") or []:
                 st.write(f"**일정표 조회:** `{call['args']}` → {call['count']}건")
@@ -92,6 +113,13 @@ def show(s, number):
 
 def pick(example):
     st.session_state["picked"] = example
+
+
+def scroll_to_answer(slot, step):
+    """입력창이 화면 맨 위에 오게 올려 바로 아래의 답이 보이게 한다. step이 달라야 다시 실행된다."""
+    slot.html(f"<script>/* {step} {datetime.now().timestamp()} */"
+              "document.querySelector('[data-testid=\"stForm\"]').scrollIntoView({behavior: 'smooth'})</script>",
+              unsafe_allow_javascript=True)
 
 
 st.set_page_config(page_title="3기 공지 안내 에이전트", page_icon="📌")
@@ -118,17 +146,22 @@ history = st.session_state.setdefault("history", [])
 queue = st.session_state.setdefault("queue", [])  # 넘긴 질문. 방문자마다 따로 둔다
 picked = st.session_state.pop("picked", None)
 question = typed.strip() if sent else picked
+scroller = st.empty()
 
 if question:
+    scroll_to_answer(scroller, "start")
     if not key:
         st.error("오른쪽 위 'API 키 설정'에 OpenAI API 키를 먼저 입력해 주세요.")
     else:
+        progress = st.empty()
         try:
-            with st.spinner("공지를 확인하는 중..."), agent.use_key(key):
-                state = graph().invoke({"question": question, "today": today.isoformat()})
+            state, seconds = ask(progress, question, today.isoformat(), key)
         except Exception as error:  # 키 오류·한도 초과 등을 화면에 알린다
+            progress.empty()
             st.error(f"답변을 만들지 못했습니다: {type(error).__name__}")
         else:
+            progress.empty()
+            state["seconds"] = seconds
             history.append(state)
             if state["action"] == "ESCALATE":
                 queue.append((datetime.now(KST).strftime("%H:%M"), state["question"]))
@@ -144,6 +177,9 @@ with st.container(key="examples"):
 if queue:
     html(f'<div class="label">확인 대기 <b>{len(queue)}건</b></div>'
          + "".join(f'<div class="why">{when} · {escape(asked)}</div>' for when, asked in queue[-5:][::-1]))
+
+if question:
+    scroll_to_answer(scroller, "done")  # 답이 붙어 화면이 길어진 뒤 한 번 더 맞춘다
 
 html('<div class="guide">'
      '<div><b>01 범주 분류</b>질문이 어느 범주인지 먼저 고릅니다.</div>'

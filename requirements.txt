@@ -3,4 +3,4 @@ langgraph
 pydantic
 pandas
 scikit-learn
-streamlit
+streamlit>=1.50
