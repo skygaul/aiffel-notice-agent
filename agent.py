@@ -1,6 +1,8 @@
 """3기 공지 안내 에이전트: classify(분류) → gate(넘기기 판단). 범주별 답변은 4단계에서 잇는다."""
 import os
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from getpass import getpass
 from typing import Literal, Optional, TypedDict
 
@@ -29,11 +31,25 @@ class RouterState(TypedDict, total=False):
 
 
 _client = None
+_session_client = ContextVar("session_client", default=None)  # 웹 방문자의 키로 만든 클라이언트
+
+
+@contextmanager
+def use_key(api_key):
+    """이 블록 안에서만 주어진 키를 쓴다. 키를 환경 변수나 전역 변수에 남기지 않는다."""
+    from openai import OpenAI
+    token = _session_client.set(OpenAI(api_key=api_key, timeout=60, max_retries=3))
+    try:
+        yield
+    finally:
+        _session_client.reset(token)
 
 
 def client():
     """API 키는 환경 변수에서 읽고, 없으면 화면에 보이지 않게 입력받는다."""
     global _client
+    if _session_client.get() is not None:
+        return _session_client.get()
     if _client is None:
         from openai import OpenAI
         if not os.environ.get("OPENAI_API_KEY"):

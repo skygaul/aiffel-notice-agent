@@ -1,15 +1,12 @@
 """3기 공지 안내 에이전트 데모: streamlit run app.py"""
-import csv
 import os
-from datetime import date, datetime
-from pathlib import Path
+from datetime import datetime, timedelta, timezone
 
 import streamlit as st
 
 import agent
 
-ROOT = Path(__file__).parent
-QUEUE = ROOT / "results" / "handoff_queue.csv"  # 넘긴 질문 기록. 저장소에 올리지 않는다
+KST = timezone(timedelta(hours=9))  # 배포 서버의 시계는 한국 시간이 아니다
 LABELS = {
     "ATTENDANCE": "출결·규칙", "LEAVE": "공가·휴가", "MONEY": "장려금·고용형태",
     "SCHEDULE": "일정", "TOOLS": "도구·접속", "OTHER": "범위 밖",
@@ -27,17 +24,6 @@ def graph():
 def md(text):
     """'~'가 취소선으로 바뀌지 않게 한다."""
     return (text or "").replace("~", "\\~")
-
-
-def record_handoff(state):
-    QUEUE.parent.mkdir(exist_ok=True)
-    new = not QUEUE.exists()
-    with open(QUEUE, "a", encoding="utf-8-sig" if new else "utf-8", newline="") as f:
-        writer = csv.writer(f)
-        if new:
-            writer.writerow(["time", "question", "route", "reason"])
-        writer.writerow([datetime.now().strftime("%Y-%m-%d %H:%M"), state["question"], state["route"],
-                         state.get("escalate_reason")])
 
 
 def show(s):
@@ -68,7 +54,8 @@ st.caption("질문을 범주로 나눈 뒤 그 범주의 공지만 읽고 답합
 
 with st.sidebar:
     key = os.environ.get("OPENAI_API_KEY") or st.text_input("OpenAI API 키", type="password")
-    today = st.date_input("오늘 날짜", date.today())
+    st.caption("입력한 키는 이 화면에서 질문할 때만 쓰고 저장하지 않습니다.")
+    today = st.date_input("오늘 날짜", datetime.now(KST).date())
     st.divider()
     st.subheader("예시 질문")
     picked = None
@@ -79,32 +66,28 @@ with st.sidebar:
     queue_box = st.container()  # 이번 질문을 기록한 뒤에 채운다
 
 history = st.session_state.setdefault("history", [])
+queue = st.session_state.setdefault("queue", [])  # 넘긴 질문. 방문자마다 따로 둔다
 question = st.chat_input("과정에 관해 물어보세요") or picked
 
 if question:
     if not key:
         st.error("왼쪽에 OpenAI API 키를 먼저 입력해 주세요.")
     else:
-        os.environ["OPENAI_API_KEY"] = key
         try:
-            with st.spinner("공지를 확인하는 중..."):
+            with st.spinner("공지를 확인하는 중..."), agent.use_key(key):
                 state = graph().invoke({"question": question, "today": today.isoformat()})
         except Exception as error:  # 키 오류·한도 초과 등을 화면에 알린다
             st.error(f"답변을 만들지 못했습니다: {type(error).__name__}")
-            agent._client = None
-            os.environ.pop("OPENAI_API_KEY", None)
         else:
             history.append(state)
             if state["action"] == "ESCALATE":
-                record_handoff(state)
+                queue.append((datetime.now(KST).strftime("%Y-%m-%d %H:%M"), state["question"]))
 
-if QUEUE.exists():
-    with open(QUEUE, encoding="utf-8-sig", newline="") as f:
-        rows = list(csv.DictReader(f))
+if queue:
     with queue_box:
-        st.subheader(f"확인 대기 {len(rows)}건")
-        for row in rows[-5:][::-1]:
-            st.caption(f"{row['time']} · {row['question']}")
+        st.subheader(f"확인 대기 {len(queue)}건")
+        for when, asked in queue[-5:][::-1]:
+            st.caption(f"{when} · {asked}")
 
 for item in reversed(history):
     with st.chat_message("user"):
