@@ -1,0 +1,8 @@
+.env
+*.zip
+*.pdf
+*.docx
+__pycache__/
+.venv/
+results/handoff_queue.csv
+.streamlit/secrets.toml
